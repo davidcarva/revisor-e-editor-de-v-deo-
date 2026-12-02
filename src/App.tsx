@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { api, ouvirProgresso, type Faixa, type Fonte, type Marcador, type Qualidade,
-  type Veredito } from './lib/api';
+import { api, ouvirProgresso, PAPEIS, type Faixa, type Fonte, type Marcador,
+  type Papel, type Qualidade, type Veredito } from './lib/api';
 import { Player } from './lib/player';
 import { estaDigitando } from './lib/teclado';
 import { caminhoDoArrasto, sessao } from './lib/sessao';
@@ -404,6 +404,26 @@ export default function App() {
     } catch (e) { avisar(`não consegui abrir este arquivo: ${(e as Error).message}`); }
   }, [fonte, qualidade, avisar]);
 
+  /**
+   * Marca o momento com um PAPEL no roteiro.
+   *
+   * O texto fica vazio de propósito: o gesto aqui é "aconteceu algo agora", e
+   * parar pra escrever no meio custa o momento seguinte. O painel de registro
+   * pede a frase depois, com o vídeo parado ou não. O vínculo com o problema
+   * aberto o servidor resolve sozinho.
+   */
+  const marcarPapel = useCallback(async (papel: Papel) => {
+    if (!fonte) return;
+    try {
+      const m = await api.criarMarcador(fonte.id, { t_in: player.tempo, kind: papel });
+      setMarcadores((l) => [...l, m].sort((a, b) => a.t_in - b.t_in));
+      const nome = PAPEIS.find((p) => p.papel === papel)?.rotulo ?? papel;
+      avisar(m.pai_id
+        ? `${nome} ligada ao problema em aberto — escreva a frase no registro`
+        : `${nome} marcada — escreva a frase no registro`);
+    } catch (e) { avisar(String((e as Error).message)); }
+  }, [fonte, player, avisar]);
+
   const alternarTelaCheia = useCallback(async () => {
     try {
       if (document.fullscreenElement) await document.exitFullscreen();
@@ -460,6 +480,12 @@ export default function App() {
         case '1': e.preventDefault(); julgar('usar'); break;
         case '2': e.preventDefault(); julgar('talvez'); break;
         case '3': e.preventDefault(); julgar('descartar'); break;
+        // O vocabulário do roteiro. Ver `PAPEIS`, em lib/api.
+        case 'g': case 'G': e.preventDefault(); marcarPapel('meta'); break;
+        case 'p': case 'P': e.preventDefault(); marcarPapel('problema'); break;
+        case 's': case 'S': e.preventDefault(); marcarPapel('solucao'); break;
+        case 'x': case 'X': e.preventDefault(); marcarPapel('tentativa'); break;
+        case 'c': case 'C': e.preventDefault(); marcarPapel('contexto'); break;
         case 'Escape':
           if (document.fullscreenElement) break;   // o próprio Esc já sai da tela cheia
           if (modo === 'estudio') setModo('cinema');

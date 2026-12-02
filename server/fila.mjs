@@ -12,9 +12,14 @@
 //             mixer de várias faixas existir, e custa ~100 MB por hora.
 //   revisão — o acima MAIS a versão convertida do vídeo e as miniaturas da
 //             régua. Custa ~1,5 GB por hora.
+//
+// E, por cima de qualquer um dos dois, a transcrição. Ela não custa disco —
+// custa GPU, uns 2 minutos por hora de gravação. É o que transforma o acervo
+// num texto pesquisável: achar o momento lendo, em vez de assistindo.
 import path from 'node:path';
 import { EventEmitter } from 'node:events';
 import * as ingest from './ingest.mjs';
+import * as transcricao from './transcricao.mjs';
 import * as db from './db.mjs';
 
 export const events = new EventEmitter();
@@ -25,8 +30,8 @@ let rodando = false;
 let cancelado = false;
 
 const publico = (i) => ({
-  caminho: i.caminho, nome: i.nome, comVideo: i.comVideo,
-  estado: i.estado, sourceId: i.sourceId, erro: i.erro,
+  caminho: i.caminho, nome: i.nome, comVideo: i.comVideo, transcrever: i.transcrever,
+  estado: i.estado, etapa: i.etapa, sourceId: i.sourceId, erro: i.erro,
 });
 
 export function estado() {
@@ -36,6 +41,7 @@ export function estado() {
     total: itens.length,
     feitos,
     atual: itens.find((i) => i.estado === 'preparando')?.nome ?? null,
+    etapa: itens.find((i) => i.estado === 'preparando')?.etapa ?? null,
     itens: itens.map(publico),
   };
 }
@@ -47,20 +53,21 @@ function avisar() { events.emit('fila', estado()); }
  * ele já passou, entra de novo, porque pedir duas vezes costuma significar
  * "agora com vídeo também".
  */
-export function enfileirar(caminhos, { comVideo = false } = {}) {
+export function enfileirar(caminhos, { comVideo = false, transcrever = false } = {}) {
   let novos = 0;
   for (const bruto of caminhos) {
     const caminho = path.resolve(String(bruto));
     const pendente = itens.find((i) => i.caminho === caminho
       && (i.estado === 'esperando' || i.estado === 'preparando'));
     if (pendente) {
-      // Já na fila: só promove de áudio pra revisão, nunca rebaixa.
+      // Já na fila: só promove, nunca rebaixa.
       if (comVideo && !pendente.comVideo) pendente.comVideo = true;
+      if (transcrever && !pendente.transcrever) pendente.transcrever = true;
       continue;
     }
     itens.push({
-      caminho, nome: path.basename(caminho), comVideo,
-      estado: 'esperando', sourceId: null, erro: null,
+      caminho, nome: path.basename(caminho), comVideo, transcrever,
+      estado: 'esperando', etapa: null, sourceId: null, erro: null,
     });
     novos++;
   }
@@ -74,7 +81,10 @@ export function cancelar() {
   cancelado = true;
   for (const i of itens) if (i.estado === 'esperando') i.estado = 'cancelado';
   const atual = itens.find((i) => i.estado === 'preparando');
-  if (atual?.sourceId != null) ingest.cancel(atual.sourceId);
+  if (atual?.sourceId != null) {
+    ingest.cancel(atual.sourceId);
+    transcricao.cancelar(atual.sourceId);
+  }
   avisar();
   return estado();
 }
@@ -105,12 +115,29 @@ async function processar() {
         // de áudio existem — sem isso não há o que separar.
         const { sourceId } = await ingest.register(item.caminho);
         item.sourceId = sourceId;
+        item.etapa = item.comVideo ? 'revisão' : 'áudio';
         avisar();
         const ctl = ingest.start(sourceId, { comVideo: item.comVideo });
         // `ctl.pronto` não rejeita — o resultado é que diz se deu certo.
         const r = await ctl.pronto;
         if (r && r.ok === false) { item.estado = 'erro'; item.erro = r.erro; }
-        else item.estado = cancelado ? 'cancelado' : 'pronto';
+        else if (item.transcrever && !cancelado) {
+          // Depois do ingest, nunca antes: a transcrição lê o .m4a de cada
+          // faixa, e é o ingest que separa as faixas.
+          item.etapa = 'transcrição';
+          avisar();
+          try {
+            await transcricao.iniciar(sourceId, { idioma: 'pt' }).pronto;
+            item.estado = cancelado ? 'cancelado' : 'pronto';
+          } catch (e) {
+            // Nada pendente pra transcrever não é erro: é um arquivo que já
+            // estava pronto. Falha de verdade vira erro.
+            const msg = String(e?.message || e);
+            if (/nenhuma faixa/.test(msg)) item.estado = 'pronto';
+            else { item.estado = 'erro'; item.erro = msg; }
+          }
+        } else item.estado = cancelado ? 'cancelado' : 'pronto';
+        item.etapa = null;
       } catch (e) {
         item.estado = 'erro';
         item.erro = String(e?.message || e);
@@ -163,5 +190,39 @@ export function estimativa(caminhos, { comVideo = false, porHora = {}, porByte =
     porTamanho: caminhos.length - comDuracao - semNada,
     desconhecidos: semNada,
     bytes: Math.round(bytes),
+  };
+}
+
+/**
+ * O que a transcricao custa: tempo de GPU, nao disco.
+ *
+ * O texto em si e irrisorio (103 mil caracteres pro acervo inteiro). O que
+ * pesa e a maquina ocupada, e e isso que precisa aparecer antes de alguem
+ * enfileirar 200 arquivos.
+ */
+export function custoDaTranscricao(caminhos) {
+  // Medido nesta maquina: faster-whisper large-v3 na GPU, ~26x tempo real.
+  const VELOCIDADE = 26;
+  // Cada faixa sobe um processo Python que carrega o modelo do zero: 5,3 s
+  // medidos, por faixa. Deixar isso de fora fazia o dialogo prometer 34 s
+  // pra um arquivo que levava 50 — e numero que nao bate e numero que mente.
+  const CARGA_POR_FAIXA = 5.3;
+  let segundos = 0;
+  let faixas = 0;
+  let conhecidos = 0;
+  for (const bruto of caminhos) {
+    const m = db.getMidiaPorCaminho(path.resolve(String(bruto)));
+    if (m?.duracao) {
+      const n = m.faixas_audio || 1;
+      segundos += m.duracao * n;
+      faixas += n;
+      conhecidos++;
+    }
+  }
+  return {
+    horasDeAudio: segundos / 3600,
+    segundosDeGpu: Math.round(segundos / VELOCIDADE + faixas * CARGA_POR_FAIXA),
+    conhecidos,
+    total: caminhos.length,
   };
 }

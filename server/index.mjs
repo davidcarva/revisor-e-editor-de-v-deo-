@@ -697,7 +697,10 @@ app.get('/api/fila', rota((req, res) => res.json(fila.estado())));
 app.post('/api/fila', rota((req, res) => {
   const caminhos = (req.body?.caminhos || []).map(String).filter(Boolean);
   if (!caminhos.length) return res.status(400).json({ erro: 'informe os caminhos' });
-  res.json(fila.enfileirar(caminhos, { comVideo: !!req.body?.comVideo }));
+  res.json(fila.enfileirar(caminhos, {
+    comVideo: !!req.body?.comVideo,
+    transcrever: !!req.body?.transcrever,
+  }));
 }));
 
 /** Quanto isso vai custar em disco, antes de começar. */
@@ -707,6 +710,10 @@ app.post('/api/fila/estimativa', rota(async (req, res) => {
   res.json({
     audio: fila.estimativa(caminhos, { comVideo: false, porHora, porByte }),
     revisao: fila.estimativa(caminhos, { comVideo: true, porHora, porByte }),
+    transcricao: {
+      disponivel: transcricao.disponivel(),
+      ...fila.custoDaTranscricao(caminhos),
+    },
   });
 }));
 

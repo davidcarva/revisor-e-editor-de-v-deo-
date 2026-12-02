@@ -1625,3 +1625,71 @@ body.lacando .cartao, body.lacando .icone, body.lacando .ladrilho { cursor: cros
    com o que ainda não julgou. */
 .cartao.julgado.descartar .cartao-arte { opacity: 0.4; }
 .cartao.julgado.descartar:hover .cartao-arte { opacity: 0.8; }
+
+/* ------------------------------------------------ papéis do roteiro */
+
+.papeis { display: flex; flex-wrap: wrap; gap: 4px; }
+.papel-btn {
+  padding: 3px 9px;
+  border: 1px solid var(--borda);
+  border-radius: var(--pilula);
+  background: transparent;
+  color: var(--apagado);
+  font-size: 10.5px;
+  transition: color var(--rapido) var(--curva), border-color var(--rapido) var(--curva);
+}
+.papel-btn:hover { color: var(--texto); border-color: var(--borda-forte); }
+.papel-btn.on { color: var(--destaque-texto); background: var(--destaque); border-color: var(--destaque); }
+.papel-btn.problema.on { background: var(--vermelho); border-color: var(--vermelho); color: #1a0d0d; }
+.papel-btn.solucao.on { background: var(--verde); border-color: var(--verde); color: #061a0f; }
+.papel-btn.tentativa.on { background: var(--ambar); border-color: var(--ambar); color: #1a1505; }
+
+/* O papel na linha do registro, e o recuo de quem responde a um problema. */
+.item-papel {
+  display: block;
+  font-size: 9.5px;
+  font-weight: 650;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  margin-bottom: 2px;
+}
+.item.filho {
+  margin-left: 18px;
+  /* A linha que liga ao problema de cima: o vínculo precisa ser visível, senão
+     o painel volta a parecer uma lista solta de timecodes. */
+  position: relative;
+}
+.item.filho::before {
+  content: '';
+  position: absolute;
+  left: -11px; top: -4px; bottom: 50%;
+  width: 9px;
+  border-left: 1px solid var(--borda-forte);
+  border-bottom: 1px solid var(--borda-forte);
+  border-bottom-left-radius: 6px;
+}
+.item-papel-sel {
+  padding: 1px 4px;
+  border: 1px solid var(--borda);
+  border-radius: 6px;
+  background: var(--painel2);
+  color: var(--apagado);
+  font-size: 10px;
+}
+
+/* --- custo de GPU no diálogo de preparo --- */
+.opcao.transcrever {
+  grid-template-areas: 'radio titulo custo' '. desc desc';
+  margin-top: 10px;
+  border-style: dashed;
+}
+.opcao.transcrever.on { border-style: solid; }
+.opcao-custo.gpu { color: var(--azul); }
+.fila-etapa {
+  flex: none;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: var(--realce-fundo);
+  color: var(--fraco);
+  font-size: 10px;
+}

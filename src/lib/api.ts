@@ -52,6 +52,17 @@ export type InfoMiniaturas = {
   count: number;
 };
 
+/** O vocabulario do roteiro: problema -> solucao, com a meta por cima. */
+export type Papel = 'meta' | 'problema' | 'solucao' | 'tentativa' | 'contexto' | 'log';
+
+export const PAPEIS: { papel: Papel; rotulo: string; tecla: string; dica: string }[] = [
+  { papel: 'meta', rotulo: 'Meta', tecla: 'G', dica: 'o que o vídeo se propõe a fazer' },
+  { papel: 'problema', rotulo: 'Problema', tecla: 'P', dica: 'surgiu algo no caminho' },
+  { papel: 'solucao', rotulo: 'Solução', tecla: 'S', dica: 'resolveu — fecha o problema aberto' },
+  { papel: 'tentativa', rotulo: 'Tentativa', tecla: 'X', dica: 'tentou e não resolveu — o problema segue aberto' },
+  { papel: 'contexto', rotulo: 'Contexto', tecla: 'C', dica: 'precisa estar no roteiro, mas não é nem um nem outro' },
+];
+
 export type Marcador = {
   id: number;
   source_id: number;
@@ -62,6 +73,8 @@ export type Marcador = {
   comment: string;
   color: string;
   kind: string;
+  /** O problema que esta marcacao responde. Null em tudo que nao responde nada. */
+  pai_id: number | null;
   created_at: string;
   updated_at: string;
 };
@@ -120,6 +133,9 @@ export type ItemFila = {
   caminho: string;
   nome: string;
   comVideo: boolean;
+  transcrever?: boolean;
+  /** Em que parte do preparo este arquivo está agora. */
+  etapa?: string | null;
   estado: EstadoItemFila;
   sourceId: number | null;
   erro: string | null;
@@ -130,6 +146,7 @@ export type EstadoFila = {
   total: number;
   feitos: number;
   atual: string | null;
+  etapa?: string | null;
   itens: ItemFila[];
 };
 
@@ -322,11 +339,18 @@ export const api = {
 
   // ------------------------------------------------- fila de preparo
   fila: () => pedir<EstadoFila>('/api/fila'),
-  enfileirar: (caminhos: string[], comVideo: boolean) =>
-    pedir<EstadoFila & { novos: number }>('/api/fila', json('POST', { caminhos, comVideo })),
+  enfileirar: (caminhos: string[], comVideo: boolean, transcrever = false) =>
+    pedir<EstadoFila & { novos: number }>(
+      '/api/fila', json('POST', { caminhos, comVideo, transcrever })),
   estimativaFila: (caminhos: string[]) =>
-    pedir<{ audio: Estimativa; revisao: Estimativa }>(
-      '/api/fila/estimativa', json('POST', { caminhos })),
+    pedir<{
+      audio: Estimativa;
+      revisao: Estimativa;
+      transcricao: {
+        disponivel: boolean; horasDeAudio: number; segundosDeGpu: number;
+        conhecidos: number; total: number;
+      };
+    }>('/api/fila/estimativa', json('POST', { caminhos })),
   cancelarFila: () => pedir<EstadoFila>('/api/fila', { method: 'DELETE' }),
   limparFeitos: () => pedir<EstadoFila>('/api/fila?feitos=1', { method: 'DELETE' }),
 

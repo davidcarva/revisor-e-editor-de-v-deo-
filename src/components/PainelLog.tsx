@@ -4,7 +4,7 @@
 // que a agulha estava quando voce COMECOU a digitar — nao quando apertou Enter.
 // Sem isso, cada anotacao nasce alguns segundos atrasada e o corte sai torto.
 import { useEffect, useMemo, useRef, useState } from 'react';
-import type { Fonte, Marcador } from '../lib/api';
+import { PAPEIS, type Fonte, type Marcador, type Papel } from '../lib/api';
 import { CORES, baseDoArquivo, corDoMarcador, duracaoCurta, tcDaOrigem } from '../lib/tempo';
 import type { Player } from '../lib/player';
 import { estaDigitando } from '../lib/teclado';
@@ -24,6 +24,8 @@ type Props = {
 export function PainelLog({ fonte, player, marcadores, selecao, aoCriar, aoAtualizar, aoApagar, aoAvisar }: Props) {
   const [texto, setTexto] = useState('');
   const [cor, setCor] = useState('amarelo');
+  // O papel do que você está prestes a registrar. `log` é a nota sem papel.
+  const [papel, setPapel] = useState<Papel>('log');
   const [busca, setBusca] = useState('');
   const [editando, setEditando] = useState<number | null>(null);
   const [tempoFixado, setTempoFixado] = useState<number | null>(null);
@@ -77,7 +79,13 @@ export function PainelLog({ fonte, player, marcadores, selecao, aoCriar, aoAtual
     if (!t) return;
     const inicio = selecao ? Math.min(selecao.de, selecao.ate) : (tempoFixado ?? player.tempo);
     const fim = selecao ? Math.max(selecao.de, selecao.ate) : null;
-    aoCriar({ t_in: inicio, t_out: fim, text: t, color: cor, kind: selecao ? 'corte' : 'log' });
+    // Um trecho selecionado na timeline continua sendo 'corte'; fora disso, o
+    // papel escolhido manda. A cor sai do papel, menos quando não há papel.
+    const kind = selecao ? 'corte' : papel;
+    aoCriar({
+      t_in: inicio, t_out: fim, text: t, kind,
+      ...(kind === 'log' || kind === 'corte' ? { color: cor } : {}),
+    });
     setTexto('');
     setTempoFixado(null);
   };
@@ -116,10 +124,16 @@ export function PainelLog({ fonte, player, marcadores, selecao, aoCriar, aoAtual
         {filtrados.map((m, i) => (
           <div
             key={m.id}
-            className={`item ${i === indiceAtual ? 'atual' : ''}`}
+            className={`item ${i === indiceAtual ? 'atual' : ''}`
+              + `${m.pai_id ? ' filho' : ''}`}
             style={{ borderLeftColor: corDoMarcador(m.color) }}
             onDoubleClick={() => setEditando(m.id)}
           >
+            {m.kind !== 'log' && (
+              <span className="item-papel" style={{ color: corDoMarcador(m.color) }}>
+                {PAPEIS.find((p) => p.papel === m.kind)?.rotulo ?? m.kind}
+              </span>
+            )}
             <button
               className="item-tc"
               onClick={() => player.buscar(m.t_in)}
@@ -147,6 +161,17 @@ export function PainelLog({ fonte, player, marcadores, selecao, aoCriar, aoAtual
             )}
 
             <div className="item-acoes">
+              <select
+                className="item-papel-sel"
+                value={m.kind}
+                onChange={(e) => aoAtualizar(m.id, { kind: e.target.value })}
+                title="Papel no roteiro"
+              >
+                <option value="log">sem papel</option>
+                {PAPEIS.map((p) => (
+                  <option key={p.papel} value={p.papel}>{p.rotulo}</option>
+                ))}
+              </select>
               {Object.keys(CORES).map((c) => (
                 <button
                   key={c}
@@ -186,6 +211,20 @@ export function PainelLog({ fonte, player, marcadores, selecao, aoCriar, aoAtual
           }}
         />
         <div className="entrada-rodape">
+          <div className="papeis" title="Papel desta marcação no roteiro">
+            <button
+              className={`papel-btn ${papel === 'log' ? 'on' : ''}`}
+              onClick={() => setPapel('log')}
+            >nota</button>
+            {PAPEIS.map((p) => (
+              <button
+                key={p.papel}
+                className={`papel-btn ${p.papel} ${papel === p.papel ? 'on' : ''}`}
+                onClick={() => setPapel(p.papel)}
+                title={`${p.rotulo} (${p.tecla}) — ${p.dica}`}
+              >{p.rotulo}</button>
+            ))}
+          </div>
           <div className="cores">
             {Object.keys(CORES).map((c) => (
               <button

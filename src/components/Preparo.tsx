@@ -5,7 +5,12 @@
 // mostra os dois números antes de você decidir, em vez de esconder a diferença
 // atrás de um botão "preparar".
 import { useEffect, useRef, useState } from 'react';
-import { api, ouvirProgresso, type EstadoFila, type Estimativa } from '../lib/api';
+import { api, ouvirProgresso, type EstadoFila } from '../lib/api';
+
+/** Tempo em palavra, nao em segundos crus: "~52 min" diz mais que "3120 s". */
+export const tempo = (s: number) => (s >= 3600
+  ? `${(s / 3600).toFixed(1)} h`
+  : s >= 60 ? `${Math.round(s / 60)} min` : `${Math.round(s)} s`);
 
 export const tamanho = (b: number) => (b >= 1e9
   ? `${(b / 1e9).toFixed(1)} GB`
@@ -20,8 +25,10 @@ type PropsDialogo = {
 };
 
 export function DialogoPreparar({ caminhos, aoFechar, aoAvisar }: PropsDialogo) {
-  const [est, setEst] = useState<{ audio: Estimativa; revisao: Estimativa } | null>(null);
+  type Custo = Awaited<ReturnType<typeof api.estimativaFila>>;
+  const [est, setEst] = useState<Custo | null>(null);
   const [comVideo, setComVideo] = useState(false);
+  const [transcrever, setTranscrever] = useState(false);
   const [enviando, setEnviando] = useState(false);
 
   useEffect(() => {
@@ -35,7 +42,7 @@ export function DialogoPreparar({ caminhos, aoFechar, aoAvisar }: PropsDialogo) 
   const enviar = async () => {
     setEnviando(true);
     try {
-      const r = await api.enfileirar(caminhos, comVideo);
+      const r = await api.enfileirar(caminhos, comVideo, transcrever);
       aoAvisar(r.novos === 0
         ? 'todos esses já estavam na fila'
         : `${r.novos} na fila — dá pra continuar usando o app enquanto prepara`);
@@ -89,6 +96,29 @@ export function DialogoPreparar({ caminhos, aoFechar, aoAvisar }: PropsDialogo) 
             </span>
           </label>
         </div>
+
+        {est?.transcricao && (
+          <label className={`opcao transcrever ${transcrever ? 'on' : ''}`}>
+            <input
+              type="checkbox"
+              checked={transcrever}
+              disabled={!est.transcricao.disponivel}
+              onChange={(e) => setTranscrever(e.target.checked)}
+            />
+            <span className="opcao-titulo">Transcrever também</span>
+            <span className="opcao-desc">
+              {est.transcricao.disponivel
+                ? 'Põe o que foi falado em texto, por microfone. É o que deixa achar '
+                  + 'o momento lendo em vez de assistindo.'
+                : 'indisponível — rode `npm run transcricao:instalar`'}
+            </span>
+            <span className="opcao-custo gpu">
+              {est.transcricao.disponivel
+                ? `~${tempo(est.transcricao.segundosDeGpu)} de GPU`
+                : '—'}
+            </span>
+          </label>
+        )}
 
         {escolhido && escolhido.horas > 0 && (
           <p className="modal-nota">
@@ -152,7 +182,11 @@ export function FaixaFila({ aoAvisar }: { aoAvisar: (m: string) => void }) {
           {fila.rodando ? 'Preparando' : pendentes.length ? 'Pausado' : 'Fila terminada'}
         </strong>
         <span className="fila-conta">{fila.feitos} de {fila.total}</span>
-        {fila.atual && <span className="fila-atual">{fila.atual}</span>}
+        {fila.atual && (
+          <span className="fila-atual">
+            {fila.atual}{fila.etapa ? ` · ${fila.etapa}` : ''}
+          </span>
+        )}
         {falhas.length > 0 && <span className="fila-falhas">{falhas.length} falhou</span>}
         <span className="fila-espaco" />
         {pendentes.length > 0 && (
@@ -176,6 +210,10 @@ export function FaixaFila({ aoAvisar }: { aoAvisar: (m: string) => void }) {
               <span className="fila-estado">{ROTULO_ESTADO[i.estado] ?? i.estado}</span>
               <span className="fila-nome" title={i.caminho}>{i.nome}</span>
               {i.comVideo && <span className="fila-tag">revisão</span>}
+              {i.transcrever && <span className="fila-tag">transcrição</span>}
+              {i.estado === 'preparando' && i.etapa && (
+                <span className="fila-etapa">{i.etapa}</span>
+              )}
               {i.erro && (
                 <button
                   className="fila-erro"

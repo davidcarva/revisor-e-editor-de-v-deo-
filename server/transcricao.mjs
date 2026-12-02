@@ -71,7 +71,10 @@ export function iniciar(sourceId, { modelo = MODELO_PADRAO, idioma = 'pt', refaz
 
   for (const f of faixas) avisar(f.id, { status: 'na fila', progresso: 0, erro: null });
 
-  (async () => {
+  // `ctl.pronto` existe pra fila de preparo poder esperar o fim antes de passar
+  // pro proximo arquivo. Nunca rejeita: erro de uma faixa ja vira estado dela,
+  // e deixa-lo escapar derrubaria a fila inteira por causa de um audio ruim.
+  ctl.pronto = (async () => {
     for (const faixa of faixas) {
       if (ctl.cancelado) break;
       try {
@@ -86,6 +89,7 @@ export function iniciar(sourceId, { modelo = MODELO_PADRAO, idioma = 'pt', refaz
         avisar(f.id, { status: 'cancelada', progresso: 0 });
       }
     }
+    return { ok: !ctl.cancelado, faixas: faixas.length };
   })().finally(() => filas.delete(sourceId));
 
   return ctl;

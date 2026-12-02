@@ -173,6 +173,9 @@ const MIGRACOES = [
   // NULL = ainda nao julgada.
   ['biblioteca', 'veredito', 'TEXT'],
   ['biblioteca', 'veredito_em', 'TEXT'],
+  // Roteiro: a solucao aponta pro problema que ela responde. E o vinculo que
+  // transforma uma lista de marcacoes numa estrutura problema -> solucao.
+  ['markers', 'pai_id', 'INTEGER'],
 ];
 
 function migrar(d) {
@@ -317,12 +320,55 @@ export function updateTrack(id, patch) {
 
 // ---------------------------------------------------------------- markers
 
+/**
+ * Os papeis de uma marcacao, e a cor de cada um.
+ *
+ * O vocabulario e o do roteiro que o David escreve: a meta do video, os
+ * problemas que aparecem no caminho, o que resolveu e o que foi tentado e nao
+ * resolveu. `log` e a marcacao solta, sem papel — continua existindo.
+ */
+export const PAPEIS = {
+  meta: { rotulo: 'Meta', cor: 'azul' },
+  problema: { rotulo: 'Problema', cor: 'vermelho' },
+  solucao: { rotulo: 'Solução', cor: 'verde' },
+  tentativa: { rotulo: 'Tentativa', cor: 'ambar' },
+  contexto: { rotulo: 'Contexto', cor: 'roxo' },
+  log: { rotulo: 'Marcação', cor: 'amarelo' },
+};
+
+/**
+ * O ultimo problema que ainda nao foi resolvido, antes de `t`.
+ *
+ * E o que faz apertar S enquanto assiste bastar: a solucao se liga sozinha ao
+ * problema que estava em aberto. Uma `tentativa` NAO fecha o problema — foi
+ * justamente isso que voce descreveu, "esse problema nao resolveu".
+ */
+export function ultimoProblemaAberto(sourceId, t) {
+  return handle().prepare(`
+    SELECT m.* FROM markers m
+    WHERE m.source_id = ? AND m.kind = 'problema' AND m.t_in <= ?
+      AND NOT EXISTS (
+        SELECT 1 FROM markers f
+        WHERE f.pai_id = m.id AND f.kind = 'solucao')
+    ORDER BY m.t_in DESC LIMIT 1`).get(sourceId, t) ?? null;
+}
+
 export function addMarker(m) {
+  const kind = m.kind ?? 'log';
+  // A cor vem do papel, a menos que alguem peca outra: o roteiro se le pela cor
+  // na regua, e cor escolhida a esmo quebraria essa leitura.
+  const cor = m.color ?? PAPEIS[kind]?.cor ?? 'amarelo';
+  // `solucao` e `tentativa` procuram sozinhas o problema em aberto.
+  const pai = m.pai_id !== undefined ? m.pai_id
+    : ((kind === 'solucao' || kind === 'tentativa')
+      ? (ultimoProblemaAberto(m.source_id, m.t_in)?.id ?? null)
+      : null);
+
   const r = handle().prepare(`INSERT INTO markers
-      (source_id, track_id, t_in, t_out, text, comment, color, kind)
-      VALUES (?,?,?,?,?,?,?,?)`)
+      (source_id, track_id, t_in, t_out, text, comment, color, kind, pai_id)
+      VALUES (?,?,?,?,?,?,?,?,?)`)
     .run(m.source_id, m.track_id ?? null, m.t_in, m.t_out ?? null,
-         m.text ?? '', m.comment ?? '', m.color ?? 'amarelo', m.kind ?? 'log');
+         m.text ?? '', m.comment ?? '', cor, kind, pai);
   return getMarker(rid(r));
 }
 
@@ -336,8 +382,9 @@ export function updateMarker(id, patch) {
   if (!cur) return null;
   const n = { ...cur, ...patch };
   handle().prepare(`UPDATE markers SET t_in=?, t_out=?, text=?, comment=?, color=?, kind=?,
-                    track_id=?, updated_at=datetime('now') WHERE id=?`)
-    .run(n.t_in, n.t_out, n.text, n.comment, n.color, n.kind, n.track_id, id);
+                    track_id=?, pai_id=?, updated_at=datetime('now') WHERE id=?`)
+    .run(n.t_in, n.t_out, n.text, n.comment, n.color, n.kind, n.track_id,
+         n.pai_id ?? null, id);
   return getMarker(id);
 }
 

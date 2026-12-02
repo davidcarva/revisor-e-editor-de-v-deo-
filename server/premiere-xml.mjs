@@ -10,6 +10,16 @@
 import path from 'node:path';
 import { premiereTimebase } from './ffmpeg.mjs';
 
+// O papel da marcacao no roteiro, do jeito que aparece no nome do marcador
+// dentro do Premiere. `log` nao entra: marcacao solta nao tem papel.
+const PAPEIS_XML = {
+  meta: 'META',
+  problema: 'PROBLEMA',
+  solucao: 'SOLUÇÃO',
+  tentativa: 'TENTATIVA',
+  contexto: 'CONTEXTO',
+};
+
 const esc = (s) => String(s ?? '')
   .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
   .replace(/"/g, '&quot;')
@@ -200,7 +210,11 @@ ${items.map((it, i) => clipitem(it, i, 'audio', ti + 1, ti)).join('\n')}
   const markerXml = markers.map((m) => {
     const inF = secondsToFrames(m.t_in, fpsReal);
     const outF = m.t_out != null && m.t_out > m.t_in ? secondsToFrames(m.t_out, fpsReal) : -1;
-    const prefixo = m.color && m.color !== 'amarelo' ? `[${m.color}] ` : '';
+    // O papel vai no NOME, em caixa alta. É o que faz o roteiro se ler na régua
+    // do Premiere: dá pra ver a estrutura problema → solução sem abrir nada.
+    const papel = PAPEIS_XML[m.kind];
+    const prefixo = papel ? `[${papel}] `
+      : (m.color && m.color !== 'amarelo' ? `[${m.color}] ` : '');
     const titulo = (m.text || '').split('\n')[0].slice(0, 120) || 'marcador';
     const corpo = [m.comment, m.text && m.text.includes('\n') ? m.text : '']
       .filter(Boolean).join('\n');
