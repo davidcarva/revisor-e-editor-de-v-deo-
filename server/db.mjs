@@ -737,6 +737,55 @@ export const palavrasDoTrecho = (id) =>
   handle().prepare('SELECT palavras FROM transcricao WHERE id=?').get(id);
 
 /** Busca textual; devolve os trechos em ordem de tempo, nao de relevancia. */
+/**
+ * Busca nas falas de TODOS os arquivos transcritos — o Ctrl+F da gameplay.
+ *
+ * A pergunta que isto responde é "em qual das gravações eu falei aquilo?",
+ * que a busca por arquivo não alcança: ela exige saber o arquivo antes.
+ * Ordena por arquivo e, dentro dele, pelo tempo, pra os resultados de uma
+ * mesma gravação saírem juntos e em sequência.
+ */
+export function buscarNoAcervo(consulta, fontesValidas, limite = 300) {
+  // `fontesValidas` filtra ANTES do limite, não depois. Filtrar depois fazia um
+  // arquivo apagado do disco, mas ainda transcrito no banco, ocupar todas as
+  // vagas: "não" dava 977 no índice e zero na tela, porque os 300 primeiros
+  // eram de uma gravação de 4h55 que já não existia.
+  if (!fontesValidas.length) return [];
+  const lugares = fontesValidas.map(() => '?').join(',');
+  // Teto POR ARQUIVO, além do teto geral. Só o geral fazia uma palavra comum
+  // encher as vagas todas com o primeiro arquivo em ordem alfabética — e a
+  // pergunta "em qual gravação eu disse isso?" ficava sem resposta justamente
+  // quando a palavra aparece em muitas. `no_arquivo` traz o total real de cada
+  // um, pra a tela dizer quantas vezes foi, não quantas coube mostrar.
+  return handle().prepare(`
+    SELECT * FROM (
+      SELECT t.id, t.source_id, t.track_id, t.t_in, t.t_out, t.texto,
+             s.name AS arquivo, s.path AS caminho, s.duration_s AS duracao,
+             k.label AS faixa, k.color AS cor,
+             ROW_NUMBER() OVER (PARTITION BY t.source_id ORDER BY t.t_in) AS ordem,
+             COUNT(*) OVER (PARTITION BY t.source_id) AS no_arquivo
+      FROM transcricao_fts f
+      JOIN transcricao t ON t.id = f.rowid
+      JOIN sources s ON s.id = t.source_id
+      LEFT JOIN tracks k ON k.id = t.track_id
+      WHERE f.transcricao_fts MATCH ? AND t.source_id IN (${lugares})
+    )
+    WHERE ordem <= ?
+    ORDER BY no_arquivo DESC, arquivo, t_in
+    LIMIT ?`).all(consulta, ...fontesValidas, POR_ARQUIVO_BUSCA, limite);
+}
+
+const POR_ARQUIVO_BUSCA = 40;
+
+/** As fontes que têm transcrição, com o caminho — pra checar o disco uma vez. */
+export const fontesTranscritas = () => handle().prepare(`
+  SELECT DISTINCT s.id, s.path FROM sources s
+  JOIN transcricao t ON t.source_id = s.id`).all();
+
+/** Quantos arquivos têm alguma fala transcrita — o alcance real da busca. */
+export const contarTranscritos = () =>
+  handle().prepare('SELECT COUNT(DISTINCT source_id) n FROM transcricao').get().n;
+
 export function buscarTranscricao(sourceId, consulta, limite = 500) {
   return handle().prepare(`
     SELECT t.id, t.track_id, t.t_in, t.t_out, t.texto

@@ -100,6 +100,24 @@ export function Timeline({
     return () => { ac.abort(); clearTimeout(id); };
   }, [janela.de, janela.ate, largura, faixasAudio, fonte.status, fonte.progress]);
 
+  // ------------------------------------------------------------ trechos de fala
+  // Ao contrário dos picos, os trechos vêm da faixa INTEIRA de uma vez: são
+  // poucos pares de números, e assim o zoom e a rolagem não precisam buscar
+  // nada de novo pra desenhá-los.
+  const trechos = useRef(new Map<number, [number, number][]>());
+  const [versaoTrechos, setVersaoTrechos] = useState(0);
+
+  useEffect(() => {
+    trechos.current.clear();
+    if (fonte.status !== 'pronto' && fonte.status !== 'processando') return;
+    let vivo = true;
+    Promise.all(faixasAudio.map(async (f) => {
+      try { trechos.current.set(f.id, (await api.segmentos(f.id)).trechos); }
+      catch { /* sem .pks ainda: a faixa fica sem blocos */ }
+    })).then(() => { if (vivo) setVersaoTrechos((v) => v + 1); });
+    return () => { vivo = false; };
+  }, [fonte.id, fonte.status, faixasAudio]);
+
   // ------------------------------------------------------------ miniaturas
   const folhas = useRef(new Map<string, HTMLImageElement>());
   const [versaoFolhas, setVersaoFolhas] = useState(0);
@@ -211,6 +229,27 @@ export function Timeline({
       g.strokeStyle = '#1e2430';
       g.beginPath(); g.moveTo(0, y + 0.5); g.lineTo(largura, y + 0.5); g.stroke();
 
+      // Blocos de fala: faixa tingida atrás da onda, e uma régua fina embaixo.
+      // A onda diz QUANTO som; o bloco diz ONDE alguém fala — e é a régua que
+      // ainda se lê com a janela aberta em horas, quando a onda vira uma mancha.
+      const blocos = trechos.current.get(f.id);
+      if (blocos?.length) {
+        const cor = f.color ?? '#6ee7a8';
+        const span = janela.ate - janela.de;
+        for (const [de, ate] of blocos) {
+          if (ate < janela.de || de > janela.ate) continue;
+          const x0 = ((de - janela.de) / span) * largura;
+          const x1 = ((ate - janela.de) / span) * largura;
+          const w = Math.max(1, x1 - x0);
+          g.globalAlpha = 0.1;
+          g.fillStyle = cor;
+          g.fillRect(x0, y + 1, w, H_FAIXA - 1);
+          g.globalAlpha = 0.85;
+          g.fillRect(x0, y + H_FAIXA - 4, w, 3);
+        }
+        g.globalAlpha = 1;
+      }
+
       const p = picos.current.get(f.id);
       if (!p) {
         g.fillStyle = '#39404f';
@@ -269,7 +308,7 @@ export function Timeline({
       yVideo, yFaixas, paraX, base, tcInicial, pegarFolha,
       // `stage` e `progress` entram porque o aviso de miniatura os mostra: sem
       // eles o texto congelaria na primeira porcentagem desenhada.
-      fonte.status, fonte.stage, fonte.progress, versaoPicos, versaoFolhas]);
+      fonte.status, fonte.stage, fonte.progress, versaoPicos, versaoFolhas, versaoTrechos]);
 
   useEffect(() => { desenharConteudo(); }, [desenharConteudo]);
 

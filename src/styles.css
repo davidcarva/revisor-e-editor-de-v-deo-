@@ -902,7 +902,11 @@ input:focus, textarea:focus, select:focus {
 .painel-entrada { flex: 0 0 auto; border-top: 1px solid var(--borda); padding: 8px; }
 .painel-entrada textarea { width: 100%; min-height: 62px; resize: vertical; }
 .aviso-selecao { font-size: 11px; color: var(--azul); margin-bottom: 5px; }
-.entrada-rodape { display: flex; align-items: center; gap: 8px; margin-top: 6px; }
+/* Quebra linha: os botões de papel ocupam uma fileira inteira no painel
+   estreito, e sem isso empurravam o "Registrar" pra fora da tela. */
+.entrada-rodape { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 6px; }
+.entrada-rodape .papeis { flex: 1 0 100%; }
+.entrada-rodape .registrar { margin-left: auto; }
 .cores { display: flex; gap: 3px; }
 .tc-fixado { margin-left: auto; color: var(--apagado); font-size: 11px; }
 .registrar { background: var(--azul); border-color: var(--azul); color: var(--realce-texto); font-weight: 600; }
@@ -1692,4 +1696,54 @@ body.lacando .cartao, body.lacando .icone, body.lacando .ladrilho { cursor: cros
   background: var(--realce-fundo);
   color: var(--fraco);
   font-size: 10px;
+}
+
+/* ------------------------------------------------- busca nas falas */
+.nas-falas { margin-bottom: 30px; }
+.falas-alcance { margin: -6px 0 14px; color: var(--apagado); font-size: 11.5px; }
+.falas-alcance b { color: var(--fraco); }
+.falas-arquivo {
+  margin-bottom: 12px;
+  padding: 10px 12px;
+  border: 1px solid var(--borda);
+  border-radius: var(--raio);
+  background: var(--painel);
+}
+.falas-cabeca { display: flex; align-items: baseline; gap: 10px; margin-bottom: 6px; font-size: 12.5px; }
+.falas-cabeca strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.falas-cabeca span { margin-left: auto; flex: none; color: var(--apagado); font-size: 11px; }
+.falas-arquivo ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 1px; }
+.falas-arquivo li button {
+  display: grid;
+  grid-template-columns: 58px 82px 1fr;
+  gap: 10px;
+  width: 100%;
+  padding: 6px 8px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--texto);
+  text-align: left;
+  font-size: 12px;
+  cursor: pointer;
+  transition: background var(--rapido) var(--curva);
+}
+.falas-arquivo li button:hover { background: var(--painel3); }
+.falas-tc { font-variant-numeric: tabular-nums; color: var(--fraco); }
+.falas-faixa { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11px; }
+.falas-texto { line-height: 1.45; }
+.falas-texto mark {
+  padding: 0 2px;
+  border-radius: 3px;
+  background: var(--destaque);
+  color: var(--destaque-texto);
+}
+.falas-mais {
+  margin-top: 4px;
+  padding: 3px 9px;
+  border: 1px solid var(--borda);
+  border-radius: var(--pilula);
+  background: transparent;
+  color: var(--fraco);
+  font-size: 11px;
 }

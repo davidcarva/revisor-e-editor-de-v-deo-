@@ -124,6 +124,23 @@ export type PassoPlano = {
 
 export type Veredito = 'usar' | 'talvez' | 'descartar';
 
+/** Uma fala achada pela busca no acervo, com o arquivo de onde ela veio. */
+export type AchadoNaFala = {
+  id: number;
+  source_id: number;
+  track_id: number | null;
+  t_in: number;
+  t_out: number;
+  texto: string;
+  arquivo: string;
+  caminho: string;
+  duracao: number;
+  faixa: string | null;
+  cor: string | null;
+  /** Quantas vezes o termo aparece NESTE arquivo — não só as que vieram. */
+  no_arquivo: number;
+};
+
 export type ItemArquivo = { nome: string; dir: boolean; caminho: string; size: number };
 
 export type EstadoItemFila =
@@ -387,6 +404,15 @@ export const api = {
     if (!r.ok) throw new Error(`picos: HTTP ${r.status}`);
     return new Int8Array(await r.arrayBuffer());
   },
+
+  /** Busca nas falas de todos os arquivos transcritos. */
+  buscarNasFalas: (q: string) =>
+    pedir<{ trechos: AchadoNaFala[]; transcritos: number; arquivos: number; total: number }>(
+      `/api/transcricao/busca?q=${encodeURIComponent(q)}`, undefined, 20_000),
+
+  /** Trechos com som da faixa inteira, como pares [de, ate] em segundos. */
+  segmentos: (faixaId: number) =>
+    pedir<{ trechos: [number, number][] }>(`/api/tracks/${faixaId}/segmentos`),
 };
 
 export const urlPoster = (id: number) => `/api/biblioteca/${id}/poster`;

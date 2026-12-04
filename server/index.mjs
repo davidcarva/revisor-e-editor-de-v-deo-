@@ -13,7 +13,7 @@ import crypto from 'node:crypto';
 import * as db from './db.mjs';
 import * as ingest from './ingest.mjs';
 import { readWindow } from './peaks.mjs';
-import { proximoInicio } from './segmentos.mjs';
+import { proximoInicio, segmentosDaFaixa } from './segmentos.mjs';
 import * as transcricao from './transcricao.mjs';
 import * as biblioteca from './biblioteca.mjs';
 import * as fila from './fila.mjs';
@@ -326,6 +326,24 @@ app.patch('/api/tracks/:id', rota((req, res) => {
  * Picos ja reduzidos a exatamente `width` colunas. O cliente nao faz conta nem
  * baixa a onda inteira — recebe ~2*width bytes e so desenha.
  */
+/**
+ * Os trechos em que esta faixa tem som, inteiros. A timeline desenha como
+ * blocos: e o que deixa ver de longe onde alguem fala e onde ha horas de nada,
+ * sem dar zoom.
+ *
+ * Sao os MESMOS trechos que o Ctrl+-> usa pra pular — o que se ve e onde se
+ * chega sao a mesma coisa.
+ */
+app.get('/api/tracks/:id/segmentos', rota(async (req, res) => {
+  const t = db.handle().prepare('SELECT * FROM tracks WHERE id=?').get(Number(req.params.id));
+  if (!t) return res.status(404).json({ erro: 'faixa nao encontrada' });
+  if (!t.peaks_path || !fs.existsSync(t.peaks_path)) {
+    return res.status(409).json({ erro: 'picos ainda nao gerados' });
+  }
+  const trechos = await segmentosDaFaixa(t.peaks_path);
+  res.json({ trechos: trechos.map((x) => [+x.de.toFixed(2), +x.ate.toFixed(2)]) });
+}));
+
 app.get('/api/tracks/:id/peaks', rota(async (req, res) => {
   const t = db.handle().prepare('SELECT * FROM tracks WHERE id=?').get(Number(req.params.id));
   if (!t) return res.status(404).json({ erro: 'faixa nao encontrada' });
@@ -601,6 +619,33 @@ app.get('/api/sources/:id/transcricao', rota((req, res) => {
     total: db.contarTranscricao(src.id),
     trechos: db.trechosNaJanela(src.id, de, ate),
   });
+}));
+
+/**
+ * Busca nas falas do acervo inteiro. Arquivo apagado do disco sai da resposta:
+ * a transcrição sobrevive no banco, mas um resultado que não abre é pior que
+ * nenhum.
+ */
+app.get('/api/transcricao/busca', rota((req, res) => {
+  const q = String(req.query.q || '').trim();
+  // O alcance conta só o que ainda está no disco: transcrição de arquivo
+  // apagado continua no banco, mas não abre, e contar ela enganaria.
+  const validas = db.fontesTranscritas().filter((f) => fs.existsSync(f.path)).map((f) => f.id);
+  const transcritos = validas.length;
+  if (!q) return res.json({ trechos: [], transcritos, arquivos: 0 });
+  let trechos;
+  try {
+    // Entre aspas: o FTS5 trata como frase literal, e um "-" ou "*" digitado
+    // no campo não vira sintaxe nem erro. `*` no fim: prefixo, pra a busca
+    // responder enquanto se digita — "acredit" já acha "acredito".
+    trechos = db.buscarNoAcervo(`"${q.replace(/"/g, '""')}"*`, validas);
+  } catch (e) {
+    return res.status(400).json({ erro: String(e.message || e) });
+  }
+  // O total real: soma do `no_arquivo` de cada arquivo, uma vez por arquivo.
+  const porArquivo = new Map(trechos.map((t) => [t.caminho, t.no_arquivo]));
+  const total = [...porArquivo.values()].reduce((a, n) => a + n, 0);
+  res.json({ trechos, transcritos, arquivos: porArquivo.size, total });
 }));
 
 app.get('/api/sources/:id/transcricao/busca', rota((req, res) => {

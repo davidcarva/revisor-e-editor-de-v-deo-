@@ -256,7 +256,13 @@ export default function App() {
    * roda em segundo plano, e só quando o arquivo tem mais de uma faixa — que é
    * quando o mixer tem o que mixar.
    */
-  const assistir = useCallback(async (caminho: string) => {
+  // Abrir pela busca nas falas leva a um SEGUNDO, não só a um arquivo. O vídeo
+  // ainda nem carregou quando `assistir` volta, então o pedido fica guardado
+  // aqui e é atendido quando o elemento souber a própria duração.
+  const inicioPendente = useRef<number | null>(null);
+
+  const assistir = useCallback(async (caminho: string, inicio?: number) => {
+    inicioPendente.current = inicio ?? null;
     setAbrindo(caminho);
     setVeredito(null);
     try {
@@ -275,6 +281,23 @@ export default function App() {
       setAbrindo(null);
     }
   }, [avisar]);
+
+  useEffect(() => {
+    const t = inicioPendente.current;
+    if (!fonte || t == null) return;
+    let vivo = true;
+    const tentar = () => {
+      if (!vivo) return;
+      const v = document.querySelector('video');
+      // Sem metadados, buscar é descartado em silêncio pelo navegador.
+      if (!v || v.readyState < 1) { window.setTimeout(tentar, 150); return; }
+      inicioPendente.current = null;
+      // Volta 2 s: cair exatamente na primeira sílaba corta o começo da frase.
+      player.buscar(Math.max(0, t - 2));
+    };
+    tentar();
+    return () => { vivo = false; };
+  }, [fonte?.id, player]);
 
   /**
    * Próximo / anterior na fila que você estava vendo.

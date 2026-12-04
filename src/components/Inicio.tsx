@@ -15,6 +15,7 @@ import { useCapa } from '../lib/capas';
 import { DialogoPreparar, FaixaFila } from './Preparo';
 import { PainelEspaco } from './Espaco';
 import { Vitrine } from './Vitrine';
+import { BuscaNasFalas } from './BuscaNasFalas';
 import { Detalhes, Icones, LadoALado, VISOES, type Visual } from './Visoes';
 
 const tamanhoCurto = (n: number) =>
@@ -59,7 +60,7 @@ function grupoDe(m: Midia, modo: string): string {
 }
 
 type Props = {
-  aoAbrir: (caminho: string) => void;
+  aoAbrir: (caminho: string, inicio?: number) => void;
   aoAvisar: (msg: string) => void;
 };
 
@@ -611,6 +612,17 @@ export function Inicio({ aoAbrir, aoAvisar }: Props) {
             visual={visual === 'detalhes' ? 'grade' : visual}
           />
         </section>
+      )}
+
+      {busca.trim() && (
+        <BuscaNasFalas
+          busca={busca}
+          aoAbrir={(caminho, inicio) => {
+            // Uma fala achada não vem de lista nenhuma: a fila é só ela.
+            lembrar({ fila: [caminho] });
+            aoAbrir(caminho, inicio);
+          }}
+        />
       )}
 
       {itens.length > 0 && (
