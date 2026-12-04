@@ -148,6 +148,23 @@ CREATE TABLE IF NOT EXISTS markers (
 );
 CREATE INDEX IF NOT EXISTS idx_markers_pos ON markers(source_id, t_in);
 
+-- Roteiros: o texto do vídeo, escrito em blocos, ligado aos vídeos de onde
+-- ele sai. Os blocos ficam num JSON só porque o roteiro é um documento — é
+-- lido e gravado inteiro, nunca consultado bloco a bloco.
+CREATE TABLE IF NOT EXISTS roteiros (
+  id            INTEGER PRIMARY KEY AUTOINCREMENT,
+  titulo        TEXT NOT NULL DEFAULT 'Roteiro sem título',
+  blocos        TEXT NOT NULL DEFAULT '[]',
+  criado_em     TEXT NOT NULL DEFAULT (datetime('now')),
+  atualizado_em TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE TABLE IF NOT EXISTS roteiro_fontes (
+  roteiro_id INTEGER NOT NULL REFERENCES roteiros(id) ON DELETE CASCADE,
+  source_id  INTEGER NOT NULL REFERENCES sources(id) ON DELETE CASCADE,
+  ord        INTEGER NOT NULL DEFAULT 0,
+  PRIMARY KEY (roteiro_id, source_id)
+);
+
 `;
 
 let db = null;
@@ -176,6 +193,9 @@ const MIGRACOES = [
   // Roteiro: a solucao aponta pro problema que ela responde. E o vinculo que
   // transforma uma lista de marcacoes numa estrutura problema -> solucao.
   ['markers', 'pai_id', 'INTEGER'],
+  // De onde a marcacao veio: 'manual' (voce, no video) ou 'transcricao'
+  // (selecionando o texto). A transcricao erra; isto deixa separar uma da outra.
+  ['markers', 'origem', "TEXT NOT NULL DEFAULT 'manual'"],
 ];
 
 function migrar(d) {
@@ -343,14 +363,18 @@ export const PAPEIS = {
  * problema que estava em aberto. Uma `tentativa` NAO fecha o problema — foi
  * justamente isso que voce descreveu, "esse problema nao resolveu".
  */
-export function ultimoProblemaAberto(sourceId, t) {
+export function ultimoProblemaAberto(sourceId, t, origem = 'manual') {
+  // So dentro da mesma origem: se as marcacoes da transcricao estao escondidas
+  // (porque podem estar erradas), uma solucao sua nao pode ir se pendurar num
+  // problema que voce nem esta vendo.
   return handle().prepare(`
     SELECT m.* FROM markers m
     WHERE m.source_id = ? AND m.kind = 'problema' AND m.t_in <= ?
+      AND COALESCE(m.origem, 'manual') = ?
       AND NOT EXISTS (
         SELECT 1 FROM markers f
         WHERE f.pai_id = m.id AND f.kind = 'solucao')
-    ORDER BY m.t_in DESC LIMIT 1`).get(sourceId, t) ?? null;
+    ORDER BY m.t_in DESC LIMIT 1`).get(sourceId, t, origem) ?? null;
 }
 
 export function addMarker(m) {
@@ -359,16 +383,17 @@ export function addMarker(m) {
   // na regua, e cor escolhida a esmo quebraria essa leitura.
   const cor = m.color ?? PAPEIS[kind]?.cor ?? 'amarelo';
   // `solucao` e `tentativa` procuram sozinhas o problema em aberto.
+  const origem = m.origem === 'transcricao' ? 'transcricao' : 'manual';
   const pai = m.pai_id !== undefined ? m.pai_id
     : ((kind === 'solucao' || kind === 'tentativa')
-      ? (ultimoProblemaAberto(m.source_id, m.t_in)?.id ?? null)
+      ? (ultimoProblemaAberto(m.source_id, m.t_in, origem)?.id ?? null)
       : null);
 
   const r = handle().prepare(`INSERT INTO markers
-      (source_id, track_id, t_in, t_out, text, comment, color, kind, pai_id)
-      VALUES (?,?,?,?,?,?,?,?,?)`)
+      (source_id, track_id, t_in, t_out, text, comment, color, kind, pai_id, origem)
+      VALUES (?,?,?,?,?,?,?,?,?,?)`)
     .run(m.source_id, m.track_id ?? null, m.t_in, m.t_out ?? null,
-         m.text ?? '', m.comment ?? '', cor, kind, pai);
+         m.text ?? '', m.comment ?? '', cor, kind, pai, origem);
   return getMarker(rid(r));
 }
 
@@ -796,3 +821,73 @@ export function buscarTranscricao(sourceId, consulta, limite = 500) {
     WHERE f.transcricao_fts MATCH ? AND t.source_id = ?
     ORDER BY t.t_in LIMIT ?`).all(consulta, sourceId, limite);
 }
+
+// ---------------------------------------------------------------- roteiros
+//
+// Um roteiro e um documento em blocos, ligado aos videos de onde ele sai.
+// Os blocos vao como JSON: o roteiro e lido e gravado inteiro, e guardar
+// bloco por bloco em linhas separadas so complicaria reordenar.
+
+const fontesDoRoteiro = (id) => handle().prepare(`
+  SELECT s.id, s.name, s.path, s.duration_s, s.fps, s.start_timecode
+  FROM roteiro_fontes rf JOIN sources s ON s.id = rf.source_id
+  WHERE rf.roteiro_id = ? ORDER BY rf.ord, s.name`).all(id);
+
+export function listarRoteiros() {
+  return handle().prepare(`
+    SELECT r.id, r.titulo, r.criado_em, r.atualizado_em,
+           (SELECT COUNT(*) FROM roteiro_fontes rf WHERE rf.roteiro_id = r.id) AS videos,
+           json_array_length(r.blocos) AS blocos
+    FROM roteiros r ORDER BY r.atualizado_em DESC`).all();
+}
+
+export function getRoteiro(id) {
+  const r = handle().prepare('SELECT * FROM roteiros WHERE id=?').get(id);
+  if (!r) return null;
+  let blocos = [];
+  try { blocos = JSON.parse(r.blocos); } catch { blocos = []; }
+  return { ...r, blocos, fontes: fontesDoRoteiro(id) };
+}
+
+export function criarRoteiro({ titulo, fontes = [] } = {}) {
+  const d = handle();
+  const r = d.prepare('INSERT INTO roteiros (titulo) VALUES (?)')
+    .run(String(titulo || 'Roteiro sem título').slice(0, 200));
+  const id = rid(r);
+  fontes.forEach((sid, i) => ligarFonteAoRoteiro(id, sid, i));
+  return getRoteiro(id);
+}
+
+export function salvarRoteiro(id, { titulo, blocos }) {
+  const atual = handle().prepare('SELECT id FROM roteiros WHERE id=?').get(id);
+  if (!atual) return null;
+  const sets = [];
+  const args = [];
+  if (titulo !== undefined) { sets.push('titulo=?'); args.push(String(titulo).slice(0, 200)); }
+  if (blocos !== undefined) { sets.push('blocos=?'); args.push(JSON.stringify(blocos)); }
+  sets.push("atualizado_em=datetime('now')");
+  handle().prepare(`UPDATE roteiros SET ${sets.join(', ')} WHERE id=?`).run(...args, id);
+  return getRoteiro(id);
+}
+
+export function ligarFonteAoRoteiro(roteiroId, sourceId, ord) {
+  const n = ord ?? handle().prepare(
+    'SELECT COUNT(*) n FROM roteiro_fontes WHERE roteiro_id=?').get(roteiroId).n;
+  handle().prepare(`INSERT OR IGNORE INTO roteiro_fontes (roteiro_id, source_id, ord)
+    VALUES (?,?,?)`).run(roteiroId, sourceId, n);
+}
+
+export function desligarFonteDoRoteiro(roteiroId, sourceId) {
+  handle().prepare('DELETE FROM roteiro_fontes WHERE roteiro_id=? AND source_id=?')
+    .run(roteiroId, sourceId);
+}
+
+export function apagarRoteiro(id) {
+  handle().prepare('DELETE FROM roteiros WHERE id=?').run(id);
+}
+
+/** Os roteiros que usam este video — pra o player oferecer "abrir o roteiro". */
+export const roteirosDaFonte = (sourceId) => handle().prepare(`
+  SELECT r.id, r.titulo, r.atualizado_em FROM roteiros r
+  JOIN roteiro_fontes rf ON rf.roteiro_id = r.id
+  WHERE rf.source_id = ? ORDER BY r.atualizado_em DESC`).all(sourceId);

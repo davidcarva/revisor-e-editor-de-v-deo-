@@ -697,9 +697,12 @@ const FORMATOS = {
   csv: { ext: 'csv', tipo: 'text/csv; charset=utf-8' },
 };
 
-function gerarExport(src, formato) {
+function gerarExport(src, formato, { comTranscricao = true } = {}) {
   const tracks = db.listTracks(src.id);
-  const markers = db.listMarkers(src.id);
+  // Sem as marcacoes da transcricao quando elas estao escondidas: o que vai pro
+  // Premiere tem que ser o que voce esta vendo, nao o que a maquina adivinhou.
+  const markers = db.listMarkers(src.id)
+    .filter((m) => comTranscricao || (m.origem ?? 'manual') !== 'transcricao');
   if (formato === 'csv') return buildMarkerCsv(src, markers);
   return buildFcp7Xml(src, tracks, { markers });
 }
@@ -714,7 +717,7 @@ app.get('/api/sources/:id/export/:formato', rota((req, res) => {
   if (!FORMATOS[formato]) return res.status(400).json({ erro: 'formato desconhecido' });
   res.setHeader('Content-Disposition',
     `attachment; filename="${nomeArquivo(src, formato)}"`);
-  res.type(FORMATOS[formato].tipo).send(gerarExport(src, formato));
+  res.type(FORMATOS[formato].tipo).send(gerarExport(src, formato, { comTranscricao: req.query.transcricao !== '0' && req.body?.transcricao !== false }));
 }));
 
 /** Grava numa pasta do disco — o fluxo real: salvar e importar no Premiere. */
@@ -727,7 +730,7 @@ app.post('/api/sources/:id/export/:formato', rota(async (req, res) => {
     : path.join(HOME, 'exports');
   await fsp.mkdir(dir, { recursive: true });
   const destino = path.join(dir, req.body?.filename || nomeArquivo(src, formato));
-  await fsp.writeFile(destino, gerarExport(src, formato), 'utf8');
+  await fsp.writeFile(destino, gerarExport(src, formato, { comTranscricao: req.query.transcricao !== '0' && req.body?.transcricao !== false }), 'utf8');
   res.json({ ok: true, arquivo: destino });
 }));
 
@@ -776,6 +779,61 @@ app.delete('/api/cache', rota(async (req, res) => {
 }));
 
 app.delete('/api/cache/orfaos', rota(async (req, res) => res.json(await cache.limparOrfaos())));
+
+// ---------------------------------------------------------------- roteiros
+
+app.get('/api/roteiros', rota((req, res) => res.json(db.listarRoteiros())));
+
+app.post('/api/roteiros', rota((req, res) => {
+  const fontes = (req.body?.fontes || []).map(Number).filter(Boolean);
+  res.json(db.criarRoteiro({ titulo: req.body?.titulo, fontes }));
+}));
+
+app.get('/api/roteiros/:id', rota((req, res) => {
+  const r = db.getRoteiro(Number(req.params.id));
+  if (!r) return res.status(404).json({ erro: 'roteiro não encontrado' });
+  res.json(r);
+}));
+
+app.put('/api/roteiros/:id', rota((req, res) => {
+  const r = db.salvarRoteiro(Number(req.params.id), {
+    titulo: req.body?.titulo,
+    blocos: Array.isArray(req.body?.blocos) ? req.body.blocos : undefined,
+  });
+  if (!r) return res.status(404).json({ erro: 'roteiro não encontrado' });
+  res.json(r);
+}));
+
+app.delete('/api/roteiros/:id', rota((req, res) => {
+  db.apagarRoteiro(Number(req.params.id));
+  res.json({ ok: true });
+}));
+
+/**
+ * Liga um vídeo ao roteiro. Aceita o id de uma fonte ou o CAMINHO de um arquivo
+ * da biblioteca: um vídeo que nunca foi aberto ainda não é fonte, e ter que
+ * abri-lo antes só pra poder ligá-lo seria uma volta à toa. `register` é só o
+ * ffprobe — rápido.
+ */
+app.post('/api/roteiros/:id/fontes', rota(async (req, res) => {
+  const id = Number(req.params.id);
+  if (!db.getRoteiro(id)) return res.status(404).json({ erro: 'roteiro não encontrado' });
+  let sourceId = Number(req.body?.source_id) || null;
+  if (!sourceId && req.body?.caminho) {
+    sourceId = (await ingest.register(String(req.body.caminho))).sourceId;
+  }
+  if (!sourceId) return res.status(400).json({ erro: 'informe source_id ou caminho' });
+  db.ligarFonteAoRoteiro(id, sourceId);
+  res.json(db.getRoteiro(id));
+}));
+
+app.delete('/api/roteiros/:id/fontes/:sid', rota((req, res) => {
+  db.desligarFonteDoRoteiro(Number(req.params.id), Number(req.params.sid));
+  res.json(db.getRoteiro(Number(req.params.id)));
+}));
+
+app.get('/api/sources/:id/roteiros', rota((req, res) =>
+  res.json(db.roteirosDaFonte(exigirFonte(req).id))));
 
 // ------------------------------------------------- navegador de arquivos
 

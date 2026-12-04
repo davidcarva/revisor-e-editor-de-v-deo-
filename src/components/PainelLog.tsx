@@ -19,9 +19,13 @@ type Props = {
   aoAtualizar: (id: number, patch: Partial<Marcador>) => void;
   aoApagar: (id: number) => void;
   aoAvisar: (msg: string) => void;
+  /** Quantas marcações vieram da transcrição, e se elas estão aparecendo. */
+  daTranscricao: { total: number; visiveis: boolean; alternar: () => void };
 };
 
-export function PainelLog({ fonte, player, marcadores, selecao, aoCriar, aoAtualizar, aoApagar, aoAvisar }: Props) {
+export function PainelLog({
+  fonte, player, marcadores, selecao, aoCriar, aoAtualizar, aoApagar, aoAvisar, daTranscricao,
+}: Props) {
   const [texto, setTexto] = useState('');
   const [cor, setCor] = useState('amarelo');
   // O papel do que você está prestes a registrar. `log` é a nota sem papel.
@@ -101,6 +105,15 @@ export function PainelLog({ fonte, player, marcadores, selecao, aoCriar, aoAtual
           onChange={(e) => setBusca(e.target.value)}
         />
         <span className="contagem">{filtrados.length}/{marcadores.length}</span>
+        {daTranscricao.total > 0 && (
+          <button
+            className={`chave-origem ${daTranscricao.visiveis ? '' : 'off'}`}
+            onClick={daTranscricao.alternar}
+            title={daTranscricao.visiveis
+              ? 'Esconder as marcações feitas pela transcrição — some da lista, da timeline, do Copiar e do Premiere'
+              : 'Mostrar de novo as marcações feitas pela transcrição'}
+          >da fala · {daTranscricao.total}</button>
+        )}
         <button
           className="copiar"
           disabled={!filtrados.length}
@@ -133,6 +146,9 @@ export function PainelLog({ fonte, player, marcadores, selecao, aoCriar, aoAtual
               <span className="item-papel" style={{ color: corDoMarcador(m.color) }}>
                 {PAPEIS.find((p) => p.papel === m.kind)?.rotulo ?? m.kind}
               </span>
+            )}
+            {m.origem === 'transcricao' && (
+              <span className="item-origem" title="Marcada selecionando o texto da transcrição">da fala</span>
             )}
             <button
               className="item-tc"

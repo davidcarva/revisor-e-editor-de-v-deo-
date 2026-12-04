@@ -19,7 +19,7 @@ const ROTULO: Record<string, string> = Object.fromEntries(
  * tal coisa, logo tal coisa teve que rolar, e aquilo não resolveu" não existe
  * numa lista plana — existe no vínculo.
  */
-function emArvore(marcadores: Marcador[]) {
+export function emArvore(marcadores: Marcador[]) {
   const filhos = new Map<number, Marcador[]>();
   for (const m of marcadores) {
     if (m.pai_id == null) continue;
@@ -33,7 +33,7 @@ function emArvore(marcadores: Marcador[]) {
   return raizes.map((m) => ({ m, filhos: filhos.get(m.id) ?? [] }));
 }
 
-const escapar = (s: string) => s
+export const escapar = (s: string) => s
   .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 
 type Opcoes = { fonte: Fonte; base: Base; marcadores: Marcador[] };
@@ -100,10 +100,14 @@ export function roteiroTexto({ fonte, base, marcadores }: Opcoes): string {
  * ainda serve.
  */
 export async function copiarRoteiro(opcoes: Opcoes): Promise<'rico' | 'texto'> {
-  const texto = roteiroTexto(opcoes);
+  return copiarRico(roteiroHtml(opcoes), roteiroTexto(opcoes));
+}
+
+/** As duas versões no clipboard: HTML pra quem entende, texto pra quem não. */
+export async function copiarRico(html: string, texto: string): Promise<'rico' | 'texto'> {
   try {
     const item = new ClipboardItem({
-      'text/html': new Blob([roteiroHtml(opcoes)], { type: 'text/html' }),
+      'text/html': new Blob([html], { type: 'text/html' }),
       'text/plain': new Blob([texto], { type: 'text/plain' }),
     });
     await navigator.clipboard.write([item]);

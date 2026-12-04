@@ -75,6 +75,8 @@ export type Marcador = {
   kind: string;
   /** O problema que esta marcacao responde. Null em tudo que nao responde nada. */
   pai_id: number | null;
+  /** 'transcricao' = marcada selecionando texto na transcricao. Some com o filtro. */
+  origem?: 'manual' | 'transcricao';
   created_at: string;
   updated_at: string;
 };
@@ -139,6 +141,37 @@ export type AchadoNaFala = {
   cor: string | null;
   /** Quantas vezes o termo aparece NESTE arquivo — não só as que vieram. */
   no_arquivo: number;
+};
+
+/** Um pedaço do roteiro: texto livre, título de seção, ou um trecho de vídeo. */
+export type Bloco = {
+  id: string;
+  tipo: 'texto' | 'secao' | 'trecho';
+  texto: string;
+  source_id?: number;
+  t_in?: number;
+  t_out?: number | null;
+  papel?: string;
+  marker_id?: number;
+};
+
+export type FonteDoRoteiro = {
+  id: number; name: string; path: string; duration_s: number;
+  fps: number | null; start_timecode: string;
+};
+
+export type Roteiro = {
+  id: number;
+  titulo: string;
+  blocos: Bloco[];
+  fontes: FonteDoRoteiro[];
+  criado_em: string;
+  atualizado_em: string;
+};
+
+export type ResumoRoteiro = {
+  id: number; titulo: string; criado_em: string; atualizado_em: string;
+  videos: number; blocos: number;
 };
 
 export type ItemArquivo = { nome: string; dir: boolean; caminho: string; size: number };
@@ -286,8 +319,29 @@ export const api = {
     pedir<{ t: number | null; faixas: number }>(
       `/api/sources/${id}/segmento?de=${de}&dir=${dir}`),
 
-  exportar: (id: number, formato: string, dir?: string) =>
-    pedir<{ arquivo: string }>(`/api/sources/${id}/export/${formato}`, json('POST', { dir })),
+  /** `transcricao: false` deixa de fora as marcações feitas pela transcrição. */
+  exportar: (id: number, formato: string, transcricao = true, dir?: string) =>
+    pedir<{ arquivo: string }>(`/api/sources/${id}/export/${formato}`,
+      json('POST', { dir, transcricao })),
+  /** Tempo de cada palavra de uma fala: [inicio, fim, texto]. */
+  palavras: (falaId: number) =>
+    pedir<{ palavras: [number, number, string][] }>(`/api/transcricao/${falaId}/palavras`),
+
+  // ---------------------------------------------------------- roteiros
+  roteiros: () => pedir<ResumoRoteiro[]>('/api/roteiros'),
+  roteiro: (id: number) => pedir<Roteiro>(`/api/roteiros/${id}`),
+  criarRoteiro: (titulo?: string, fontes: number[] = []) =>
+    pedir<Roteiro>('/api/roteiros', json('POST', { titulo, fontes })),
+  salvarRoteiro: (id: number, patch: { titulo?: string; blocos?: Bloco[] }) =>
+    pedir<Roteiro>(`/api/roteiros/${id}`, json('PUT', patch)),
+  apagarRoteiro: (id: number) => pedir(`/api/roteiros/${id}`, { method: 'DELETE' }),
+  ligarVideo: (id: number, alvo: { source_id?: number; caminho?: string }) =>
+    pedir<Roteiro>(`/api/roteiros/${id}/fontes`, json('POST', alvo), 30_000),
+  desligarVideo: (id: number, sourceId: number) =>
+    pedir<Roteiro>(`/api/roteiros/${id}/fontes/${sourceId}`, { method: 'DELETE' }),
+  roteirosDoVideo: (sourceId: number) =>
+    pedir<{ id: number; titulo: string; atualizado_em: string }[]>(
+      `/api/sources/${sourceId}/roteiros`),
 
   biblioteca: (p: {
     q?: string; pasta?: string; ordem?: string; dir?: string; limite?: number;

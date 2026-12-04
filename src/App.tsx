@@ -10,6 +10,7 @@ import { Visor } from './components/Player';
 import { Timeline } from './components/Timeline';
 import { PainelLog } from './components/PainelLog';
 import { PainelTranscricao } from './components/PainelTranscricao';
+import { Roteirista } from './components/Roteirista';
 import { Controles } from './components/Controles';
 import { MenuQualidade } from './components/MenuQualidade';
 import { IndicadorTranscricao, estadoDaTranscricao } from './components/IndicadorTranscricao';
@@ -169,6 +170,18 @@ export default function App() {
   // O veredito do arquivo aberto. Vem do servidor ao abrir e e otimista ao
   // julgar: numa triagem, a tecla precisa responder na hora.
   const [veredito, setVeredito] = useState<Veredito | null>(null);
+  // Biblioteca ou roteirista, quando nenhum vídeo está aberto. Fica de pé ao
+  // abrir um vídeo: voltar dele devolve você pra onde estava.
+  const [tela, setTela] = useState<'biblioteca' | 'roteiros'>('biblioteca');
+  const [roteiroAberto, setRoteiroAberto] = useState<number | null>(null);
+  // Marcações feitas pela transcrição: a transcrição erra, então elas podem
+  // sumir de tudo (lista, timeline, Copiar, Premiere) sem serem apagadas.
+  const [verDaFala, setVerDaFala] = useState(
+    () => localStorage.getItem('revisor:marcasTranscricao') !== '0');
+  const alternarDaFala = useCallback(() => setVerDaFala((v) => {
+    localStorage.setItem('revisor:marcasTranscricao', v ? '0' : '1');
+    return !v;
+  }), []);
   const player = useMemo(() => new Player(), []);
 
   // Em desenvolvimento, deixa o motor de reprodução acessível pelo console — sem
@@ -354,12 +367,38 @@ export default function App() {
     };
   }, [assistir, avisar]);
 
-  const criarMarcador = async (m: Partial<Marcador>) => {
-    if (!fonte) return;
+  const criarMarcador = async (m: Partial<Marcador>): Promise<Marcador | null> => {
+    if (!fonte) return null;
     try {
       const novo = await api.criarMarcador(fonte.id, m);
       setMarcadores((l) => [...l, novo].sort((a, b) => a.t_in - b.t_in));
       setSelecao(null);
+      // Marcar pela transcrição com elas escondidas faria a marca sumir no
+      // ato — parece que não funcionou. Mostra de novo.
+      if (novo.origem === 'transcricao' && !verDaFala) alternarDaFala();
+      return novo;
+    } catch (e) { avisar(String((e as Error).message)); return null; }
+  };
+
+  const daFala = useMemo(() => marcadores.filter((m) => m.origem === 'transcricao'), [marcadores]);
+  const marcadoresVisiveis = useMemo(
+    () => (verDaFala ? marcadores : marcadores.filter((m) => m.origem !== 'transcricao')),
+    [marcadores, verDaFala]);
+
+  /**
+   * Leva ao roteiro deste vídeo — o que já existe, ou um novo ligado a ele.
+   * Sai do vídeo: o roteirista é uma tela, não um painel.
+   */
+  const abrirRoteiroDoVideo = async () => {
+    if (!fonte) return;
+    try {
+      const existentes = await api.roteirosDoVideo(fonte.id);
+      const id = existentes[0]?.id
+        ?? (await api.criarRoteiro(fonte.name.replace(/\.[^.]+$/, ''), [fonte.id])).id;
+      player.pausar();
+      setRoteiroAberto(id);
+      setTela('roteiros');
+      setAtualId(null);
     } catch (e) { avisar(String((e as Error).message)); }
   };
 
@@ -382,8 +421,9 @@ export default function App() {
   const exportar = async (formato: string) => {
     if (!fonte) return;
     try {
-      const r = await api.exportar(fonte.id, formato);
-      avisar(`salvo em ${r.arquivo}`);
+      const r = await api.exportar(fonte.id, formato, verDaFala);
+      avisar(`salvo em ${r.arquivo}${!verDaFala && daFala.length
+        ? ` — sem as ${daFala.length} marcações da transcrição` : ''}`);
     } catch (e) { avisar(`export falhou: ${(e as Error).message}`); }
   };
 
@@ -540,8 +580,32 @@ export default function App() {
   if (!fonte) {
     return (
       <div className="app">
-        <Cabecalho />
-        <Inicio aoAbrir={assistir} aoAvisar={avisar} />
+        <Cabecalho>
+          <nav className="abas-topo">
+            <button
+              className={tela === 'biblioteca' ? 'on' : ''}
+              onClick={() => setTela('biblioteca')}
+            >Revisor</button>
+            <button
+              className={tela === 'roteiros' ? 'on' : ''}
+              onClick={() => setTela('roteiros')}
+            >Roteirista</button>
+          </nav>
+        </Cabecalho>
+        {/* A biblioteca fica montada, só escondida: trocar de aba e voltar não
+            pode perder a pasta, a rolagem e os filtros. */}
+        <div className="tela" hidden={tela !== 'biblioteca'}>
+          <Inicio aoAbrir={assistir} aoAvisar={avisar} />
+        </div>
+        {tela === 'roteiros' && (
+          <Roteirista
+            aberto={roteiroAberto}
+            aoAbrirRoteiro={setRoteiroAberto}
+            aoAbrirVideo={assistir}
+            aoAvisar={avisar}
+            verDaFala={verDaFala}
+          />
+        )}
         {aviso && <div className="aviso-flutuante">{aviso}</div>}
       </div>
     );
@@ -634,6 +698,9 @@ export default function App() {
             Enviar pro Premiere
           </button>
           <button onClick={() => exportar('csv')}>CSV</button>
+          <button onClick={abrirRoteiroDoVideo} title="Abre o roteiro ligado a este vídeo — ou cria um">
+            Roteiro
+          </button>
           <span className="separador" />
           <button
             onClick={revisar}
@@ -671,12 +738,13 @@ export default function App() {
         <PainelLog
           fonte={fonte}
           player={player}
-          marcadores={marcadores}
+          marcadores={marcadoresVisiveis}
           selecao={selecao}
           aoCriar={criarMarcador}
           aoAtualizar={atualizarMarcador}
           aoApagar={apagarMarcador}
           aoAvisar={avisar}
+          daTranscricao={{ total: daFala.length, visiveis: verDaFala, alternar: alternarDaFala }}
         />
         {verTranscricao && (
           <PainelTranscricao
@@ -684,6 +752,8 @@ export default function App() {
             player={player}
             aoAvisar={avisar}
             aoFechar={() => setVerTranscricao(false)}
+            marcas={verDaFala ? daFala : []}
+            aoMarcar={criarMarcador}
           />
         )}
       </div>
@@ -691,7 +761,7 @@ export default function App() {
       <Timeline
         fonte={fonte}
         player={player}
-        marcadores={marcadores}
+        marcadores={marcadoresVisiveis}
         selecao={selecao}
         aoSelecionar={setSelecao}
         aoClicarMarcador={(m) => player.buscar(m.t_in)}

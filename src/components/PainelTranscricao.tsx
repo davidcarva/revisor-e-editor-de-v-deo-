@@ -14,9 +14,9 @@
 // linhas são memorizadas: a agulha andando só redesenha a fala que acendeu e a
 // que apagou. (`content-visibility` foi testado e PIORAVA a rolagem — ver o
 // comentário em `.fala-linha`, no styles.css.)
-import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { api, type Faixa, type Fala, type Fonte } from '../lib/api';
-import { type Base, baseDoArquivo, duracaoCurta, tcDaOrigem } from '../lib/tempo';
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { api, PAPEIS, type Faixa, type Fala, type Fonte, type Marcador, type Papel } from '../lib/api';
+import { type Base, baseDoArquivo, corDoMarcador, duracaoCurta, tcDaOrigem } from '../lib/tempo';
 import type { Player } from '../lib/player';
 
 type Props = {
@@ -24,7 +24,49 @@ type Props = {
   player: Player;
   aoAvisar: (msg: string) => void;
   aoFechar: () => void;
+  /** Marcações nascidas da transcrição que estão visíveis — acendem as falas. */
+  marcas: Marcador[];
+  /** Cria uma marcação a partir do texto selecionado. */
+  aoMarcar: (m: Partial<Marcador>) => Promise<Marcador | null>;
 };
+
+/** O que está selecionado na lista, já traduzido pra tempo do vídeo. */
+type TrechoSelecionado = {
+  texto: string;
+  primeira: Fala;
+  ultima: Fala;
+  /** Posição do texto dentro da primeira/última fala, em caracteres. */
+  deChar: number;
+  ateChar: number;
+  x: number;
+  y: number;
+};
+
+/**
+ * Índice da palavra em que cai o caractere `pos` do texto da fala.
+ * A fala é as palavras juntadas com espaço, então contar as palavras antes da
+ * posição dá o índice — sem precisar casar texto com texto.
+ */
+function palavraEm(texto: string, pos: number, fim = false) {
+  const antes = texto.slice(0, pos);
+  const n = antes.trim() ? antes.trim().split(/\s+/).length : 0;
+  // Se a posição cai no meio de uma palavra, ela é a última contada. No FIM da
+  // seleção, parar logo depois de um espaço quer dizer a palavra anterior.
+  return /\S$/.test(antes) || fim ? Math.max(0, n - 1) : n;
+}
+
+/** Posição do `no`/`offset` dentro do texto da fala que o contém. */
+function posicaoNaFala(no: Node, offset: number, fim: boolean): number {
+  const el = no.nodeType === Node.ELEMENT_NODE ? no as Element : no.parentElement;
+  const texto = el?.closest('.fala-texto');
+  // Começou (ou terminou) no timecode, não no texto: pega a fala inteira.
+  if (!texto) return fim ? Number.MAX_SAFE_INTEGER : 0;
+  return no.nodeType === Node.TEXT_NODE ? offset : (fim ? Number.MAX_SAFE_INTEGER : 0);
+}
+
+const ROTULO_NOTA = 'Nota';
+const TECLAS: Record<string, Papel> = Object.fromEntries(
+  PAPEIS.map((p) => [p.tecla.toLowerCase(), p.papel]));
 
 /** Índice da última fala que começa até `t` — busca binária, lista ordenada. */
 function indiceEm(falas: Fala[], t: number) {
@@ -38,7 +80,7 @@ function indiceEm(falas: Fala[], t: number) {
   return achou;
 }
 
-export function PainelTranscricao({ fonte, player, aoAvisar, aoFechar }: Props) {
+export function PainelTranscricao({ fonte, player, aoAvisar, aoFechar, marcas, aoMarcar }: Props) {
   const [falas, setFalas] = useState<Fala[]>([]);
   const [busca, setBusca] = useState('');
   const [achados, setAchados] = useState<Fala[]>([]);
@@ -48,7 +90,18 @@ export function PainelTranscricao({ fonte, player, aoAvisar, aoFechar }: Props) 
   // Estado, não só ref: o botão "Seguir o vídeo" precisa aparecer aceso quando
   // você soltou a lista, senão não há como saber que ela parou de acompanhar.
   const [seguindo, setSeguindo] = useState(true);
+  const [trecho, setTrecho] = useState<TrechoSelecionado | null>(null);
   const corpo = useRef<HTMLDivElement>(null);
+  const barra = useRef<HTMLDivElement>(null);
+  // Centrada na seleção, mas sem vazar da janela: a última coluna fica colada
+  // na borda direita, e metade da barra sumiria.
+  useLayoutEffect(() => {
+    const el = barra.current;
+    if (!el || !trecho) return;
+    const meia = el.offsetWidth / 2;
+    const x = Math.min(Math.max(trecho.x, meia + 8), window.innerWidth - meia - 8);
+    el.style.left = `${x}px`;
+  }, [trecho]);
 
   const base = useMemo(() => baseDoArquivo(fonte.fps, fonte.start_timecode),
     [fonte.fps, fonte.start_timecode]);
@@ -168,9 +221,134 @@ export function PainelTranscricao({ fonte, player, aoAvisar, aoFechar }: Props) 
   const achadoAtualId = achados[indiceAchado]?.id ?? null;
 
   const aoClicarFala = useCallback((f: Fala) => {
+    // Soltar o mouse no fim de uma seleção também dispara clique: aí o gesto
+    // era selecionar texto, não levar o vídeo até lá.
+    const sel = window.getSelection();
+    if (sel && !sel.isCollapsed && sel.toString().trim()) return;
     setSeguindo(true);
     player.buscar(f.t_in);
   }, [player]);
+
+  // ------------------------------------------------ marcar pela seleção
+
+  const falaPorId = useMemo(() => new Map(falas.map((f) => [f.id, f])), [falas]);
+
+  /** Lê a seleção do navegador e, se ela está nas falas, guarda como trecho. */
+  const lerSelecao = useCallback(() => {
+    const sel = window.getSelection();
+    if (!sel || sel.isCollapsed || !sel.rangeCount || !corpo.current) { setTrecho(null); return; }
+    const r = sel.getRangeAt(0);
+    if (!corpo.current.contains(r.commonAncestorContainer)) { setTrecho(null); return; }
+    const texto = sel.toString().replace(/\s+/g, ' ').trim();
+    if (!texto) { setTrecho(null); return; }
+    const idDe = (n: Node) => {
+      const el = n.nodeType === Node.ELEMENT_NODE ? n as Element : n.parentElement;
+      return Number(el?.closest('[data-fala]')?.getAttribute('data-fala'));
+    };
+    let primeira = falaPorId.get(idDe(r.startContainer));
+    let ultima = falaPorId.get(idDe(r.endContainer));
+    // Arrastar até a borda de uma linha às vezes termina no contêiner, fora de
+    // qualquer fala: aí vale a fala onde a seleção começou.
+    if (!primeira && ultima) primeira = ultima;
+    if (!ultima && primeira) ultima = primeira;
+    if (!primeira || !ultima) { setTrecho(null); return; }
+    const caixa = r.getBoundingClientRect();
+    setTrecho({
+      texto, primeira, ultima,
+      deChar: posicaoNaFala(r.startContainer, r.startOffset, false),
+      ateChar: posicaoNaFala(r.endContainer, r.endOffset, true),
+      x: caixa.left + caixa.width / 2,
+      y: caixa.top,
+    });
+  }, [falaPorId]);
+
+  /**
+   * Cria a marcação do trecho selecionado. O tempo sai da PALAVRA, não da fala:
+   * uma fala tem até ~8 s, e marcar o começo dela quando a frase que importa
+   * está no fim jogaria o corte segundos antes do lugar.
+   */
+  const marcarTrecho = useCallback(async (papel: Papel) => {
+    if (!trecho) return;
+    const { primeira, ultima, deChar, ateChar, texto } = trecho;
+    let t_in = primeira.t_in;
+    let t_out = ultima.t_out;
+    try {
+      const [p1, p2] = await Promise.all([
+        api.palavras(primeira.id),
+        ultima.id === primeira.id ? null : api.palavras(ultima.id),
+      ]);
+      const pIni = p1.palavras;
+      const pFim = (p2 ?? p1).palavras;
+      const iIni = palavraEm(primeira.texto, Math.min(deChar, primeira.texto.length));
+      const iFim = palavraEm(ultima.texto, Math.min(ateChar, ultima.texto.length), true);
+      if (pIni[iIni]) t_in = pIni[iIni][0];
+      if (pFim[Math.max(0, iFim)]) t_out = pFim[Math.max(0, iFim)][1];
+    } catch { /* sem tempo por palavra: fica o da fala inteira */ }
+    if (t_out <= t_in) t_out = Math.max(ultima.t_out, t_in + 0.5);
+
+    const m = await aoMarcar({
+      t_in, t_out, text: texto, kind: papel,
+      track_id: primeira.track_id, origem: 'transcricao',
+    });
+    if (!m) return;
+    window.getSelection()?.removeAllRanges();
+    setTrecho(null);
+    const nome = papel === 'log' ? ROTULO_NOTA : PAPEIS.find((p) => p.papel === papel)?.rotulo;
+    aoAvisar(`${nome} marcada pela transcrição${m.pai_id ? ' — ligada ao problema em aberto' : ''}`);
+  }, [trecho, aoMarcar, aoAvisar]);
+
+  // Com texto selecionado, as teclas de papel marcam O TRECHO, não o ponto da
+  // agulha. Escuta na captura pra chegar antes do teclado do player, que está
+  // na mesma janela e marcaria o instante atual.
+  useEffect(() => {
+    if (!trecho) return;
+    const aoTeclar = (e: KeyboardEvent) => {
+      if (e.ctrlKey || e.altKey || e.metaKey) return;
+      const k = e.key.toLowerCase();
+      if (k === 'escape') {
+        e.stopPropagation();
+        window.getSelection()?.removeAllRanges();
+        setTrecho(null);
+        return;
+      }
+      const papel = k === 'n' ? 'log' : TECLAS[k];
+      if (!papel) return;
+      e.preventDefault();
+      e.stopPropagation();
+      marcarTrecho(papel as Papel);
+    };
+    window.addEventListener('keydown', aoTeclar, true);
+    return () => window.removeEventListener('keydown', aoTeclar, true);
+  }, [trecho, marcarTrecho]);
+
+  // A seleção some quando você clica em outro lugar; a barrinha vai junto.
+  useEffect(() => {
+    const mudou = () => {
+      const sel = window.getSelection();
+      if (!sel || sel.isCollapsed) setTrecho(null);
+    };
+    document.addEventListener('selectionchange', mudou);
+    return () => document.removeEventListener('selectionchange', mudou);
+  }, []);
+
+  // Qual fala cada marcação da transcrição cobre — e de que papel, pra cor.
+  const corMarcada = useMemo(() => {
+    const m = new Map<number, string>();
+    if (!marcas.length || !falas.length) return m;
+    for (const mk of marcas) {
+      const fim = mk.t_out ?? mk.t_in;
+      // Começa 30 s antes: a lista é ordenada pelo INÍCIO, e uma fala longa de
+      // outra faixa pode ter começado antes e ainda estar rolando no ponto marcado.
+      let i = Math.max(0, indiceEm(falas, mk.t_in - 30));
+      for (; i < falas.length && falas[i].t_in <= fim; i++) {
+        const f = falas[i];
+        if (f.t_out < mk.t_in) continue;
+        if (mk.track_id != null && f.track_id !== mk.track_id) continue;
+        m.set(f.id, corDoMarcador(mk.color));
+      }
+    }
+    return m;
+  }, [marcas, falas]);
 
   const colunas = `repeat(${Math.max(1, faixas.length)}, 1fr)`;
 
@@ -258,6 +436,7 @@ export function PainelTranscricao({ fonte, player, aoAvisar, aoFechar }: Props) 
             onTouchMove={soltar}
             // Clicar na barra de rolagem cai no próprio contêiner, não numa fala.
             onPointerDown={(e) => { if (e.target === e.currentTarget) soltar(); }}
+            onMouseUp={() => requestAnimationFrame(lerSelecao)}
             onKeyDown={(e) => {
               if (['PageDown', 'PageUp', 'Home', 'End'].includes(e.key)) soltar();
             }}
@@ -274,12 +453,35 @@ export function PainelTranscricao({ fonte, player, aoAvisar, aoFechar }: Props) 
                 atual={f.id === atualId}
                 achada={marcados.has(f.id)}
                 achadaAtual={f.id === achadoAtualId}
+                marcada={corMarcada.get(f.id) ?? null}
                 base={base}
                 inicioTc={fonte.start_timecode}
                 aoClicar={aoClicarFala}
               />
             ))}
           </div>
+
+          {trecho && (
+            <div
+              ref={barra}
+              className="marcar-trecho"
+              style={{ left: trecho.x, top: trecho.y }}
+              // Clicar nos botões não pode desfazer a seleção antes do clique.
+              onMouseDown={(e) => e.preventDefault()}
+            >
+              <button onClick={() => marcarTrecho('log')} title="Nota sem papel (N)">
+                <kbd>N</kbd>{ROTULO_NOTA}
+              </button>
+              {PAPEIS.map((p) => (
+                <button
+                  key={p.papel}
+                  className={p.papel}
+                  onClick={() => marcarTrecho(p.papel)}
+                  title={`${p.rotulo} (${p.tecla}) — ${p.dica}`}
+                ><kbd>{p.tecla}</kbd>{p.rotulo}</button>
+              ))}
+            </div>
+          )}
 
           <footer className="transc-rodape">
             <span>{falas.length.toLocaleString('pt-BR')} falas</span>
@@ -308,24 +510,31 @@ export function PainelTranscricao({ fonte, player, aoAvisar, aoFechar }: Props) 
  * redesenhar as duas cujo `atual` mudou, não todas.
  */
 const LinhaFala = memo(function LinhaFala({
-  fala, coluna, colunas, cor, atual, achada, achadaAtual, base, inicioTc, aoClicar,
+  fala, coluna, colunas, cor, atual, achada, achadaAtual, marcada, base, inicioTc, aoClicar,
 }: {
   fala: Fala; coluna: number; colunas: string; cor: string;
-  atual: boolean; achada: boolean; achadaAtual: boolean;
+  atual: boolean; achada: boolean; achadaAtual: boolean; marcada: string | null;
   base: Base; inicioTc: string; aoClicar: (f: Fala) => void;
 }) {
   const tc = tcDaOrigem(fala.t_in, base, inicioTc);
   return (
     <div className="fala-linha" data-fala={fala.id} style={{ gridTemplateColumns: colunas }}>
-      <button
-        className={`fala ${atual ? 'atual' : ''} ${achada ? 'achada' : ''} ${achadaAtual ? 'achada-atual' : ''}`}
-        style={{ gridColumn: coluna + 1, borderLeftColor: cor }}
+      {/* div, não <button>: texto dentro de botão não se deixa selecionar, e
+          selecionar é como se marca um trecho pela transcrição. */}
+      <div
+        role="button"
+        className={`fala ${atual ? 'atual' : ''} ${achada ? 'achada' : ''} ${achadaAtual ? 'achada-atual' : ''}`
+          + `${marcada ? ' marcada' : ''}`}
+        style={{
+          gridColumn: coluna + 1, borderLeftColor: cor,
+          ...(marcada ? { '--cor-marca': marcada } as React.CSSProperties : {}),
+        }}
         onClick={() => aoClicar(fala)}
-        title={`${tc} · ${duracaoCurta(fala.t_out - fala.t_in, true)} — clique pra levar o vídeo até aqui`}
+        title={`${tc} · ${duracaoCurta(fala.t_out - fala.t_in, true)} — clique leva o vídeo até aqui; selecione o texto pra marcar`}
       >
         <span className="fala-tc">{tc.slice(0, 8)}</span>
         <span className="fala-texto">{fala.texto}</span>
-      </button>
+      </div>
     </div>
   );
 });
