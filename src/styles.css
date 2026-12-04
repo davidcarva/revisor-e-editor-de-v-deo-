@@ -804,6 +804,11 @@ input:focus, textarea:focus, select:focus {
 .col-nome i { width: 6px; height: 6px; border-radius: 50%; flex: 0 0 auto; }
 
 .transc-corpo { flex: 1 1 auto; overflow: auto; min-height: 0; padding: 6px 6px 40px; }
+/* SEM `content-visibility`, de propósito. Ele parece a otimização óbvia pra
+   uma lista de milhares de linhas, e foi testado aqui: com 3.660 falas, o
+   custo de recalcular a cada quadro quais estão visíveis superou o de desenhar
+   todas — 127 quadros acima de 50 ms rolando pela roda. Sem ele, os mesmos
+   3.660 rolam a 60 fps (pior quadro 17 ms). Medir antes de "otimizar". */
 .fala-linha { display: grid; gap: 4px; margin-bottom: 4px; }
 .fala {
   text-align: left; background: var(--painel2); border: 1px solid var(--borda);
@@ -812,6 +817,7 @@ input:focus, textarea:focus, select:focus {
 }
 .fala.atual { background: #22304a; border-color: var(--azul); }
 .fala.achada { outline: 1px solid var(--azul); }
+.fala.achada-atual { outline: 2px solid var(--destaque); background: var(--realce-fundo); }
 .fala-tc {
   display: block; font: 10px/1.4 ui-monospace, Consolas, monospace; color: var(--apagado);
 }
@@ -823,6 +829,11 @@ input:focus, textarea:focus, select:focus {
 }
 .transc-rodape button { padding: 2px 8px; font-size: 11px; margin-left: auto; }
 .transc-rodape button + button { margin-left: 0; }
+/* A lista solta do vídeo: o botão de voltar a seguir acende, senão não há como
+   saber que ela parou de acompanhar. */
+.transc-rodape button.acender {
+  background: var(--destaque); color: var(--destaque-texto); border-color: var(--destaque);
+}
 
 .visor { display: flex; flex-direction: column; min-height: 0; background: #05070a; }
 .visor-video { position: relative; flex: 1 1 auto; min-height: 0; display: grid; place-items: center; overflow: hidden; }

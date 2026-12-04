@@ -728,7 +728,9 @@ export function gravarTranscricao(trackId, sourceId, segmentos) {
 export const contarTranscricao = (sourceId) =>
   handle().prepare('SELECT COUNT(*) AS n FROM transcricao WHERE source_id=?').get(sourceId).n;
 
-export const trechosNaJanela = (sourceId, de, ate, limite = 4000) =>
+// Teto alto: o painel agora pede a transcrição INTEIRA de uma vez. 4.000
+// cortava uma gravação longa no meio (10 h de conversa passam disso).
+export const trechosNaJanela = (sourceId, de, ate, limite = 60000) =>
   handle().prepare(`SELECT id, track_id, t_in, t_out, texto FROM transcricao
                     WHERE source_id=? AND t_out >= ? AND t_in <= ?
                     ORDER BY t_in LIMIT ?`).all(sourceId, de, ate, limite);
