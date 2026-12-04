@@ -9,7 +9,10 @@ import { baseDoArquivo, duracaoCurta, tcDaOrigem } from '../lib/tempo';
 import type { Player } from '../lib/player';
 
 const SUMIR_APOS = 2600;
-const VELOCIDADES = [0.25, 0.5, 1, 1.5, 2, 4];
+// 2,5× e 6× vêm do fluxo do Martin: 2,5× pra assistir anotando, 6× pra varrer.
+// Medido no Chromium deste app: o áudio continua audível a 6× (só mudo daria
+// energia zero no analisador).
+const VELOCIDADES = [0.25, 0.5, 1, 1.5, 2, 2.5, 4, 6];
 
 type Props = {
   fonte: Fonte;
